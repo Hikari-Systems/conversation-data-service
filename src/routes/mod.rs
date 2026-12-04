@@ -2,6 +2,8 @@ use actix_web::web;
 
 mod message;
 mod thread;
+#[cfg(test)]
+mod thread_db_tests;
 
 pub fn configure(cfg: &mut web::ServiceConfig) {
     // Specific routes must be registered before wildcard routes to avoid conflicts.

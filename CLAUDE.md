@@ -24,11 +24,14 @@ src/
     mod.rs           — registers all routes on ServiceConfig; specific routes before wildcards
     thread.rs        — GET /api/thread/:id, GET /api/thread/byUserId/:id[?app=&kind=], POST /api/thread
     message.rs       — GET /api/message/byThreadId/:id, GET .../senderIdsByThreadId/:id, POST /api/message
+    thread_db_tests.rs — test-only (#![cfg(test)]) route tests against a real Postgres (ignored by default)
 static/
   index.html         — root page (embedded via include_str! at compile time)
 migrations/
   *.sql              — sqlx forward-only migrations, run automatically on startup
 config.json          — default config values baked into the image
+tests/
+  architecture.rs    — ArchUnit architecture guards (run in the Docker build)
 ```
 
 ---
@@ -93,7 +96,7 @@ sqlx is configured with `runtime-tokio-rustls`. This eliminates `openssl`/`pkg-c
 ## Docker build notes
 
 Two-stage build:
-1. **`builder`** (`rust:1-bookworm`) — stub `src/main.rs` (`fn main() {}`) is compiled first with `cargo build --release --locked` to cache all dependency compilation in a layer. The stub artifacts are deleted, real source is overlaid, and `cargo build --release --locked` runs again to compile only the service code.
+1. **`builder`** (`rust:1-bookworm`) — stub `src/main.rs` (`fn main() {}`) is compiled first with `cargo build --release --locked` to cache all dependency compilation in a layer. The stub artifacts are deleted, real source is overlaid, and `cargo build --release --locked` runs again to compile only the service code. The stub layer also runs `cargo test --release --locked --no-run` (caches the `archunit` dev-dependency), and after the real build `cargo test --release --locked --test architecture` runs the architecture guards, so a violation fails the image build.
 2. **`runtime`** (`debian:bookworm-slim`) — copies binary, migrations, static, and config.json. Runs as unprivileged `appuser` (UID 1000).
 
 No ImageMagick, no native deps beyond `ca-certificates`. Cold first build takes ~25–35 min; subsequent builds with the dep-cache layer hit are ~2 min.
@@ -116,6 +119,54 @@ No ImageMagick, no native deps beyond `ca-certificates`. Cold first build takes 
 - The `role` column was dropped in migration `20260215155700_tools`. The `Message` struct does not have a `role` field. Do not add one without a new migration.
 - `unrouted` model functions (`get`, `get_all`, `delete` on message; `get_all` on thread) are marked `#[allow(dead_code)]` — they are intentionally present for future endpoints.
 - Database migrations run automatically on startup. The `_sqlx_migrations` table is idempotent — safe to run against an already-migrated database.
+
+---
+
+## Running tests
+
+```
+cargo test
+cargo test --test architecture   # architecture guards only
+cargo clippy --all-targets --all-features -- -D warnings
+```
+
+## Architecture guards
+
+**Archetype: data service.** It owns a Postgres database (schema in
+`migrations/`, applied at startup with `sqlx::migrate!`) and abstracts the SQL
+behind REST operations on its entities (thread, message). A leaf backing service: no
+sessions, no user identity (API-key auth only), no GraphQL, no outbound calls.
+Controllers and MCP servers enforce different rules; see the `hs-rust-archunit`
+skill.
+
+`tests/architecture.rs` uses ArchUnitRust (`archunit` dev-dependency). The
+Dockerfile runs it, so a violation fails the image build. It enforces:
+
+- **Layers:** `routes/**` (actix-web REST) → `models/**` (entities + SQL), never
+  the reverse. `config.rs` is a leaf only `main.rs` uses. `main.rs` is the
+  composition root (pool, `migrate!`, `AppState`, server) and sits outside every
+  layer. No cycles.
+- **Crate confinement:** sqlx only in `models/**` and `main.rs`; route handlers
+  hold no SQL text. actix-web only in `routes/**` and `main.rs`; models are
+  HTTP-agnostic. tokio only in `main.rs`. hs_utils only in `main.rs`/`config.rs`.
+  Banned: axum, async-graphql, rmcp, session/identity (Kratos/Hydra, session
+  stores, JWT), reqwest/outbound HTTP, other DB/cache crates.
+- **12-factor:** env access only in `config.rs`/`main.rs`. No hard-coded URLs in
+  routes or models. No filesystem writes (reads only in `config.rs`). No shared
+  mutable statics. Only `main.rs` binds a port (`hs_utils::server::run`, actix's
+  graceful SIGTERM drain) and the OTel guard is flushed after the server returns.
+  No `println!` outside `main.rs`. No file-logging crates.
+- **Observability contract:** `hs_utils::otel::init` at startup; every request is
+  a server span (`.wrap(hs_utils::otel::actix_trace())`); every `pub async fn` in
+  `models/**` is a `#[tracing::instrument(skip_all, name = "db.<entity>.<op>",
+  fields(db.system.name = "postgresql"))]` span; every spawn carries its own `.instrument(..)`/`.in_current_span()`;
+  `config.json` declares `otel.serviceName`.
+- **Exception (test-only):** `routes/thread_db_tests.rs` (`#![cfg(test)]`, the
+  ignored route tests against a real Postgres) may use sqlx; the guard checks it
+  stays test-only. Keep DB-backed route tests in that file, not in the handlers.
+
+If a change trips a guard, fix the design rather than the test. Loosen a rule only
+as a deliberate, reviewed decision.
 
 ---
 

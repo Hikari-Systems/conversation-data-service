@@ -6,7 +6,7 @@ WORKDIR /app
 # Subsequent builds only recompile src/ — deps layer is reused.
 COPY Cargo.toml Cargo.lock ./
 RUN mkdir src && echo 'fn main() {}' > src/main.rs
-RUN cargo build --release --locked
+RUN cargo build --release --locked && cargo test --release --locked --no-run
 RUN rm -f target/release/server target/release/deps/server*
 
 # Build the real binary
@@ -16,7 +16,12 @@ COPY src ./src
 RUN find src -name '*.rs' -exec touch {} +
 COPY migrations ./migrations
 COPY static ./static
+COPY tests ./tests
+COPY config.json ./config.json
 RUN cargo build --release --locked
+# Architecture guards (layering, 12-factor, observability; tests/architecture.rs):
+# a violation fails the image build.
+RUN cargo test --release --locked --test architecture
 
 FROM debian:bookworm-slim AS runtime
 

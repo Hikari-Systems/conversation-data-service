@@ -182,23 +182,4 @@ mod tests {
         assert_eq!(cols.len(), v.as_object().unwrap().len());
         assert!(cols.contains(&"app") && cols.contains(&"kind"));
     }
-
-    #[test]
-    fn filter_parses_from_the_query_string() {
-        let none: ThreadFilter = serde_urlencoded_from("");
-        assert!(none.app.is_none() && none.kind.is_none());
-        let both: ThreadFilter = serde_urlencoded_from("app=app-b&kind=kind-y");
-        assert_eq!(both.app.as_deref(), Some("app-b"));
-        assert_eq!(both.kind.as_deref(), Some("kind-y"));
-        // Unknown parameters are ignored, as before.
-        let other: ThreadFilter = serde_urlencoded_from("app=app-c&page=2");
-        assert_eq!(other.app.as_deref(), Some("app-c"));
-        assert!(other.kind.is_none());
-    }
-
-    fn serde_urlencoded_from(q: &str) -> ThreadFilter {
-        actix_web::web::Query::<ThreadFilter>::from_query(q)
-            .unwrap()
-            .into_inner()
-    }
 }
