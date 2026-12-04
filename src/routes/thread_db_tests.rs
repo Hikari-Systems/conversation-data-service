@@ -89,13 +89,15 @@ async fn by_user_id_filters_by_app_and_kind() {
         mk(json!({"title":"b-y","visibleToUserIds":[u],"app":"app-b","kind":"kind-y"})),
     )
     .await;
-    test::call_service(&app, mk(json!({"title":"c-public","visibleToUserIds":null,"app":"app-c","kind":"kind-z"}))).await;
-    // A caller that predates the columns: stored untagged.
-    let old: Value = test::call_and_read_body_json(
+    test::call_service(
         &app,
-        mk(json!({"title":"legacy","visibleToUserIds":[u]})),
+        mk(json!({"title":"c-public","visibleToUserIds":null,"app":"app-c","kind":"kind-z"})),
     )
     .await;
+    // A caller that predates the columns: stored untagged.
+    let old: Value =
+        test::call_and_read_body_json(&app, mk(json!({"title":"legacy","visibleToUserIds":[u]})))
+            .await;
     assert_eq!(old["app"], Value::Null);
 
     let list = |q: &str| {
@@ -129,16 +131,14 @@ async fn by_user_id_filters_by_app_and_kind() {
     );
     // The filter applies to public rows as well (the OR is parenthesised).
     assert_eq!(
-        titles(
-            test::call_and_read_body_json(&app, list("?kind=kind-z")).await
-        ),
+        titles(test::call_and_read_body_json(&app, list("?kind=kind-z")).await),
         ["c-public"]
     );
     // Exact match: a kind from another app, or an empty value, matches nothing.
-    assert!(titles(
-        test::call_and_read_body_json(&app, list("?app=app-a&kind=kind-y")).await
-    )
-    .is_empty());
+    assert!(
+        titles(test::call_and_read_body_json(&app, list("?app=app-a&kind=kind-y")).await)
+            .is_empty()
+    );
     assert!(titles(test::call_and_read_body_json(&app, list("?app=")).await).is_empty());
 
     let one = test::TestRequest::get()

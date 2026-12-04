@@ -28,7 +28,7 @@
 //! A selector that matches no files fails its rule, so renaming or moving a
 //! module surfaces here instead of silently disabling a guard.
 
-use archunit::{FileInfo, ImportKind, assert_passes, pattern, project_files};
+use archunit::{assert_passes, pattern, project_files, FileInfo, ImportKind};
 
 /// Production source of a file: drop comment lines (`//`, `///`, `//!`) and
 /// everything from the first inline test module (`#[cfg(test)] mod x {`)
@@ -163,7 +163,9 @@ mod twelve_factor {
             .in_path(pattern("src/**").except_all([ROOT, CONFIG]))
             .should()
             .adhere_to(
-                |f: &FileInfo| contains_no_path(f, &["env::var", "env::vars", "env::var_os", "env::set_var"]),
+                |f: &FileInfo| {
+                    contains_no_path(f, &["env::var", "env::vars", "env::var_os", "env::set_var"])
+                },
                 "read the process environment only in src/config.rs or src/main.rs",
             );
         assert_passes!(rule);
@@ -174,7 +176,17 @@ mod twelve_factor {
     fn no_hardcoded_urls_in_routes_or_models() {
         for p in ["src/routes/**", "src/models/**"] {
             let rule = project_files().in_path(p).should().adhere_to(
-                |f: &FileInfo| contains_none(f, &["\"http://", "\"https://", "\"postgres://", "\"postgresql://"]),
+                |f: &FileInfo| {
+                    contains_none(
+                        f,
+                        &[
+                            "\"http://",
+                            "\"https://",
+                            "\"postgres://",
+                            "\"postgresql://",
+                        ],
+                    )
+                },
                 "not hard-code URLs: backing-service locations must come from config",
             );
             assert_passes!(rule);
@@ -214,7 +226,14 @@ mod twelve_factor {
             |f: &FileInfo| {
                 contains_none(
                     f,
-                    &["fs::write", "File::create", "OpenOptions", "create_dir", "fs::remove", "fs::rename"],
+                    &[
+                        "fs::write",
+                        "File::create",
+                        "OpenOptions",
+                        "create_dir",
+                        "fs::remove",
+                        "fs::rename",
+                    ],
                 )
             },
             "not write to the local filesystem (processes must be stateless)",
@@ -270,7 +289,13 @@ mod twelve_factor {
                 |f: &FileInfo| {
                     contains_none(
                         f,
-                        &["TcpListener::bind", "HttpServer::new", "hs_utils::server::run", "axum::serve", "UdpSocket::bind"],
+                        &[
+                            "TcpListener::bind",
+                            "HttpServer::new",
+                            "hs_utils::server::run",
+                            "axum::serve",
+                            "UdpSocket::bind",
+                        ],
                     )
                 },
                 "bind network listeners only in src/main.rs",
@@ -301,7 +326,12 @@ mod twelve_factor {
             .in_path(pattern("src/**").except(ROOT))
             .should()
             .adhere_to(
-                |f: &FileInfo| contains_none(f, &["println!", "eprintln!", "print!(", "eprint!(", "dbg!("]),
+                |f: &FileInfo| {
+                    contains_none(
+                        f,
+                        &["println!", "eprintln!", "print!(", "eprint!(", "dbg!("],
+                    )
+                },
                 "log via tracing, not println!/eprintln!/dbg!",
             );
         assert_passes!(rule);
@@ -390,7 +420,15 @@ mod data_service {
             |f: &FileInfo| {
                 contains_none(
                     f,
-                    &["SELECT ", "INSERT INTO", "UPDATE ", "DELETE FROM", "query_as", "sqlx::", "PgPool"],
+                    &[
+                        "SELECT ",
+                        "INSERT INTO",
+                        "UPDATE ",
+                        "DELETE FROM",
+                        "query_as",
+                        "sqlx::",
+                        "PgPool",
+                    ],
                 )
             },
             "keep SQL in models/**; routes call entity operations",
@@ -413,20 +451,28 @@ mod data_service {
     /// controller's and MCP servers' job. Callers authenticate with an API key.
     #[test]
     fn no_sessions_auth_or_graphql() {
-        assert_passes!(
-            project_files()
-                .in_path("src/**")
-                .should_not()
-                .depend_on_external_modules()
-                .matching("async_graphql")
-                .matching("async_graphql_actix_web")
-                .matching("axum")
-                .matching("rmcp")
-                .matching("jsonwebtoken")
-                .matching("actix_session")
-        );
+        assert_passes!(project_files()
+            .in_path("src/**")
+            .should_not()
+            .depend_on_external_modules()
+            .matching("async_graphql")
+            .matching("async_graphql_actix_web")
+            .matching("axum")
+            .matching("rmcp")
+            .matching("jsonwebtoken")
+            .matching("actix_session"));
         assert_passes!(project_files().in_path("src/**").should().adhere_to(
-            |f: &FileInfo| contains_none(f, &["session_store", "SessionStore", "kratos", "Kratos", "hydra", "Hydra"]),
+            |f: &FileInfo| contains_none(
+                f,
+                &[
+                    "session_store",
+                    "SessionStore",
+                    "kratos",
+                    "Kratos",
+                    "hydra",
+                    "Hydra"
+                ]
+            ),
             "not manage sessions or user identity (API-key auth only)",
         ));
     }
@@ -464,7 +510,11 @@ mod data_service {
 /// For each function definition matched by `is_fn` in `src`, the attribute block
 /// directly above it (attributes + doc comments, possibly multi-line). Returns
 /// the signatures whose block does not satisfy `ok`.
-fn fns_missing_attr(src: &str, is_fn: impl Fn(&str) -> bool, ok: impl Fn(&str) -> bool) -> Vec<String> {
+fn fns_missing_attr(
+    src: &str,
+    is_fn: impl Fn(&str) -> bool,
+    ok: impl Fn(&str) -> bool,
+) -> Vec<String> {
     let lines: Vec<&str> = src.lines().collect();
     let mut missing = Vec::new();
     for (i, line) in lines.iter().enumerate() {
@@ -479,7 +529,11 @@ fn fns_missing_attr(src: &str, is_fn: impl Fn(&str) -> bool, ok: impl Fn(&str) -
         while j > 0 {
             j -= 1;
             let p = lines[j].trim();
-            if p.is_empty() || p == "}" || p.ends_with(';') || p.ends_with('{') && !p.starts_with("#[") {
+            if p.is_empty()
+                || p == "}"
+                || p.ends_with(';')
+                || p.ends_with('{') && !p.starts_with("#[")
+            {
                 break;
             }
             block.insert_str(0, p);
@@ -566,7 +620,9 @@ mod observability {
         let cfg: serde_json::Value = serde_json::from_str(&raw).expect("config.json parses");
         let otel = cfg.get("otel").expect("config.json has an `otel` block");
         assert!(
-            otel.get("serviceName").and_then(|v| v.as_str()).is_some_and(|s| !s.is_empty()),
+            otel.get("serviceName")
+                .and_then(|v| v.as_str())
+                .is_some_and(|s| !s.is_empty()),
             "config.json otel.serviceName must be set"
         );
     }
