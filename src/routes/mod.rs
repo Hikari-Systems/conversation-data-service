@@ -6,21 +6,23 @@ mod thread;
 mod thread_db_tests;
 
 pub fn configure(cfg: &mut web::ServiceConfig) {
+    // Registered inside main.rs's `web::scope("/api")` (behind X-Api-Key), so every path here is
+    // relative: `/thread` serves `/api/thread`.
     // Specific routes must be registered before wildcard routes to avoid conflicts.
-    // /api/thread/byUserId/{userId} must come before /api/thread/{threadId}.
+    // /thread/byUserId/{userId} must come before /thread/{threadId}.
     cfg.route(
-        "/api/thread/byUserId/{userId}",
+        "/thread/byUserId/{userId}",
         web::get().to(thread::get_threads_by_user_id),
     )
-    .route("/api/thread/{threadId}", web::get().to(thread::get_thread))
-    .route("/api/thread", web::post().to(thread::create_thread))
+    .route("/thread/{threadId}", web::get().to(thread::get_thread))
+    .route("/thread", web::post().to(thread::create_thread))
     .route(
-        "/api/message/byThreadId/{threadId}",
+        "/message/byThreadId/{threadId}",
         web::get().to(message::get_messages_by_thread_id),
     )
     .route(
-        "/api/message/senderIdsByThreadId/{threadId}",
+        "/message/senderIdsByThreadId/{threadId}",
         web::get().to(message::get_sender_ids_by_thread_id),
     )
-    .route("/api/message", web::post().to(message::create_message));
+    .route("/message", web::post().to(message::create_message));
 }

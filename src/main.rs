@@ -4,6 +4,7 @@ use sqlx::PgPool;
 use tracing::info;
 
 use hs_utils::db::build_pool;
+use hs_utils::middleware::ApiKey;
 
 mod config;
 mod models;
@@ -49,6 +50,9 @@ async fn main() -> Result<()> {
     let _otel = hs_utils::otel::init(&cfg.log.level, &cfg.otel)?;
 
     info!("Starting conversation-data-service");
+    if cfg.server.api_key.trim().is_empty() {
+        tracing::warn!("server.apiKey is empty: /api is unauthenticated");
+    }
 
     let pool = build_pool(&cfg.db).await?;
 
@@ -57,6 +61,7 @@ async fn main() -> Result<()> {
 
     let state = web::Data::new(AppState { pool });
     let port = cfg.server.port;
+    let api_key = cfg.server.api_key.clone();
 
     hs_utils::server::run(port, move || {
         // POST /api/message accepts large tool outputs
@@ -68,11 +73,22 @@ async fn main() -> Result<()> {
             // A span per request, named by route template, continuing the
             // caller's trace; also request duration and in-flight metrics.
             .wrap(hs_utils::otel::actix_trace())
-            .route("/healthcheck", web::get().to(healthcheck))
-            .route("/", web::get().to(root_page))
-            .configure(routes::configure)
+            .configure(|c| configure_app(c, api_key.clone()))
     })
     .await
+}
+
+/// Every route. `/healthcheck` and `/` stay open (the Docker HEALTHCHECK probe sends no key);
+/// everything under `/api` needs `X-Api-Key` when `server.apiKey` is set. A non-empty scope, so
+/// it doesn't swallow 404s the way `web::scope("")` would.
+fn configure_app(cfg: &mut web::ServiceConfig, api_key: String) {
+    cfg.route("/healthcheck", web::get().to(healthcheck))
+        .route("/", web::get().to(root_page))
+        .service(
+            web::scope("/api")
+                .wrap(ApiKey(api_key))
+                .configure(routes::configure),
+        );
 }
 
 async fn root_page() -> HttpResponse {
@@ -80,4 +96,100 @@ async fn root_page() -> HttpResponse {
     HttpResponse::Ok()
         .content_type("text/html; charset=utf-8")
         .body(HTML)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use actix_web::{http::StatusCode, test};
+
+    /// The pool never connects: every request here is settled by the key check, the router or
+    /// the JSON extractor before a handler touches the database.
+    fn state() -> web::Data<AppState> {
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgres://u:p@127.0.0.1:1/none")
+            .unwrap();
+        web::Data::new(AppState { pool })
+    }
+
+    /// POST `/api/thread` with a malformed body: 400 from the JSON extractor proves the request got
+    /// past the key check and resolved to the existing route; 401 means the key check refused it.
+    async fn post_probe(api_key: &str, header: Option<&str>) -> StatusCode {
+        let app = test::init_service(
+            App::new()
+                .app_data(state())
+                .configure(|c| configure_app(c, api_key.to_string())),
+        )
+        .await;
+        let mut req = test::TestRequest::post()
+            .uri("/api/thread")
+            .insert_header(("content-type", "application/json"))
+            .set_payload("not json");
+        if let Some(h) = header {
+            req = req.insert_header(("X-Api-Key", h));
+        }
+        test::call_service(&app, req.to_request()).await.status()
+    }
+
+    #[actix_web::test]
+    async fn api_without_key_is_401_when_configured() {
+        assert_eq!(post_probe("s3cret", None).await, StatusCode::UNAUTHORIZED);
+    }
+
+    #[actix_web::test]
+    async fn api_with_wrong_key_is_401() {
+        assert_eq!(
+            post_probe("s3cret", Some("nope")).await,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+
+    #[actix_web::test]
+    async fn api_with_right_key_reaches_the_existing_route() {
+        assert_eq!(
+            post_probe("s3cret", Some("s3cret")).await,
+            StatusCode::BAD_REQUEST
+        );
+    }
+
+    #[actix_web::test]
+    async fn api_is_open_when_no_key_is_configured() {
+        assert_eq!(post_probe("", None).await, StatusCode::BAD_REQUEST);
+    }
+
+    #[actix_web::test]
+    async fn unknown_api_path_is_still_404_with_the_key() {
+        let app = test::init_service(
+            App::new()
+                .app_data(state())
+                .configure(|c| configure_app(c, "s3cret".into())),
+        )
+        .await;
+        let req = test::TestRequest::get()
+            .uri("/api/nope/nothing/here")
+            .insert_header(("X-Api-Key", "s3cret"))
+            .to_request();
+        assert_eq!(
+            test::call_service(&app, req).await.status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+
+    #[actix_web::test]
+    async fn health_and_root_stay_open_when_a_key_is_configured() {
+        let app = test::init_service(
+            App::new()
+                .app_data(state())
+                .configure(|c| configure_app(c, "s3cret".into())),
+        )
+        .await;
+        for uri in ["/healthcheck", "/"] {
+            let req = test::TestRequest::get().uri(uri).to_request();
+            assert_eq!(
+                test::call_service(&app, req).await.status(),
+                StatusCode::OK,
+                "{uri}"
+            );
+        }
+    }
 }

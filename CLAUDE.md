@@ -139,6 +139,13 @@ sessions, no user identity (API-key auth only), no GraphQL, no outbound calls.
 Controllers and MCP servers enforce different rules; see the `hs-rust-archunit`
 skill.
 
+**API key (HIK-760):** every `/api` route sits in `main.rs`'s `web::scope("/api")`, wrapped in
+`hs_utils::middleware::ApiKey(server.apiKey)`; `routes::configure` registers paths relative to it
+(`/x` serves `/api/x`), so never add an absolute `/api/...` path there. `/healthcheck` and `/` stay open.
+`server.apiKey` is empty in `config.json` (open, with a startup warning); deployed stacks set
+`server__apiKey=[SECRET]:/run/secrets/…`. `config::load` applies env overrides BEFORE resolving
+`[SECRET]:`, so that indirection resolves.
+
 `tests/architecture.rs` uses ArchUnitRust (`archunit` dev-dependency). The
 Dockerfile runs it, so a violation fails the image build. It enforces:
 
