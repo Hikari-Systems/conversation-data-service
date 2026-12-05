@@ -66,7 +66,7 @@ async fn by_user_id_filters_by_app_and_kind() {
     let app = test::init_service(
         App::new()
             .app_data(web::Data::new(AppState { pool: pool.clone() }))
-            .configure(crate::routes::configure),
+            .service(web::scope("/api").configure(crate::routes::configure)),
     )
     .await;
     let u = "user-abc";
