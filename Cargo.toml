@@ -8,8 +8,8 @@ name = "server"
 path = "src/main.rs"
 
 [dependencies]
-actix-web = "4"
-sqlx = { version = "0.8", features = ["postgres", "runtime-tokio-rustls", "uuid", "chrono", "json"] }
+actix-web = { version = "4", default-features = false, features = ["macros", "compress-brotli", "compress-gzip", "compress-zstd", "http2", "unicode", "compat"] }
+sqlx = { version = "0.9", features = ["postgres", "runtime-tokio", "tls-rustls-ring-webpki", "uuid", "chrono", "json"] }
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -18,7 +18,7 @@ chrono = { version = "0.4", features = ["serde"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 anyhow = "1"
-hs-utils = { git = "https://github.com/Hikari-Systems/hs-utils-rs", tag = "v0.40.2", features = ["db", "web", "otel-actix"] }
+hs-utils = { git = "https://github.com/Hikari-Systems/hs-utils-rs", tag = "v0.45.0", features = ["db", "web", "otel-actix"] }
 
 [profile.release]
 strip = true

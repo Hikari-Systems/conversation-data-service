@@ -33,7 +33,7 @@ async fn fresh_pool() -> Option<PgPool> {
     let schema = format!("t_{}", uuid::Uuid::new_v4().simple());
     let admin = PgPool::connect(&url).await.expect("connect");
     admin
-        .execute(format!("CREATE SCHEMA {schema}").as_str())
+        .execute(sqlx::AssertSqlSafe(format!("CREATE SCHEMA {schema}")))
         .await
         .unwrap();
     let path = schema.clone();
@@ -42,7 +42,7 @@ async fn fresh_pool() -> Option<PgPool> {
         .after_connect(move |conn, _| {
             let path = path.clone();
             Box::pin(async move {
-                conn.execute(format!("SET search_path TO {path}").as_str())
+                conn.execute(sqlx::AssertSqlSafe(format!("SET search_path TO {path}")))
                     .await?;
                 Ok(())
             })
@@ -50,7 +50,7 @@ async fn fresh_pool() -> Option<PgPool> {
         .connect(&url)
         .await
         .unwrap();
-    for m in BEFORE {
+    for &m in BEFORE {
         sqlx::raw_sql(m).execute(&pool).await.unwrap();
     }
     Some(pool)

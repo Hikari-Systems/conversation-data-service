@@ -55,11 +55,11 @@ pub struct ThreadFilter {
 pub async fn insert(pool: &PgPool, input: CreateThread) -> Result<Thread> {
     let now = Utc::now();
     // Not RETURNING *: THREAD_COLUMNS must stay in sync with thread's full column list (cached-plan breakage mid-deploy).
-    let thread = sqlx::query_as::<_, Thread>(&format!(
+    let thread = sqlx::query_as::<_, Thread>(sqlx::AssertSqlSafe(format!(
         "INSERT INTO thread (id, title, visible_to_user_ids, bot_id, created_at, updated_at, app, kind)
          VALUES ($1, $2, $3, $4, $5, $5, $6, $7)
          RETURNING {THREAD_COLUMNS}"
-    ))
+    )))
     .bind(Uuid::new_v4())
     .bind(&input.title)
     .bind(&input.visible_to_user_ids)
@@ -75,9 +75,9 @@ pub async fn insert(pool: &PgPool, input: CreateThread) -> Result<Thread> {
 #[tracing::instrument(skip_all, name = "db.thread.get", fields(db.system.name = "postgresql"))]
 pub async fn get(pool: &PgPool, id: Uuid) -> Result<Option<Thread>> {
     // Not SELECT *: THREAD_COLUMNS must stay in sync with thread's full column list (cached-plan breakage mid-deploy).
-    let thread = sqlx::query_as::<_, Thread>(&format!(
+    let thread = sqlx::query_as::<_, Thread>(sqlx::AssertSqlSafe(format!(
         "SELECT {THREAD_COLUMNS} FROM thread WHERE id = $1"
-    ))
+    )))
     .bind(id)
     .fetch_optional(pool)
     .await?;
@@ -88,9 +88,9 @@ pub async fn get(pool: &PgPool, id: Uuid) -> Result<Option<Thread>> {
 #[tracing::instrument(skip_all, name = "db.thread.get_all", fields(db.system.name = "postgresql"))]
 pub async fn get_all(pool: &PgPool) -> Result<Vec<Thread>> {
     // Not SELECT *: THREAD_COLUMNS must stay in sync with thread's full column list (cached-plan breakage mid-deploy).
-    let threads = sqlx::query_as::<_, Thread>(&format!(
+    let threads = sqlx::query_as::<_, Thread>(sqlx::AssertSqlSafe(format!(
         "SELECT {THREAD_COLUMNS} FROM thread ORDER BY created_at DESC"
-    ))
+    )))
     .fetch_all(pool)
     .await?;
     Ok(threads)
@@ -105,13 +105,13 @@ pub async fn get_all_by_user_id(
     // Not SELECT *: THREAD_COLUMNS must stay in sync with thread's full column list (cached-plan breakage mid-deploy).
     // The visibility test is parenthesised so the app/kind filters apply to
     // public (NULL-visibility) rows too.
-    let threads = sqlx::query_as::<_, Thread>(&format!(
+    let threads = sqlx::query_as::<_, Thread>(sqlx::AssertSqlSafe(format!(
         "SELECT {THREAD_COLUMNS} FROM thread
          WHERE (visible_to_user_ids IS NULL OR $1 = ANY(visible_to_user_ids))
            AND ($2::text IS NULL OR app = $2)
            AND ($3::text IS NULL OR kind = $3)
          ORDER BY created_at DESC"
-    ))
+    )))
     .bind(user_id)
     .bind(&filter.app)
     .bind(&filter.kind)
