@@ -8,7 +8,10 @@ name = "server"
 path = "src/main.rs"
 
 [dependencies]
-actix-web = { version = "4", default-features = false, features = ["macros", "compress-brotli", "compress-gzip", "compress-zstd", "http2", "unicode", "compat"] }
+# actix-web's defaults minus `cookies` (cookie < 0.18.3, GHSA-8wcq-xq25-7fhm) and `http2`
+# (h2 0.3, RUSTSEC-2026-0258, which has no 0.3.x fix). hs_utils::server::run binds plain
+# HTTP/1 (HttpServer::bind), so HTTP/2 was never served; it would need bind_auto_h2c or TLS.
+actix-web = { version = "4", default-features = false, features = ["macros", "compress-brotli", "compress-gzip", "compress-zstd", "unicode", "compat"] }
 sqlx = { version = "0.9", features = ["postgres", "runtime-tokio", "tls-rustls-ring-webpki", "uuid", "chrono", "json"] }
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
