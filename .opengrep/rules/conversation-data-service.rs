@@ -1,28 +1,5 @@
 // Fixtures for conversation-data-service.yml.
 
-fn mounts(cfg: &mut web::ServiceConfig, key: String) {
-    // ruleid: api-routes-outside-key-scope
-    cfg.configure(routes::configure);
-    // ruleid: api-routes-outside-key-scope
-    cfg.service(web::scope("/api").configure(routes::configure));
-    // ok: api-routes-outside-key-scope
-    cfg.service(web::scope("/api").wrap(ApiKey(key)).configure(routes::configure));
-}
-
-fn paths(cfg: &mut web::ServiceConfig) {
-    // ruleid: absolute-api-path-in-routes
-    cfg.route("/api/thread", web::post().to(create));
-    // ok: absolute-api-path-in-routes
-    cfg.route("/thread", web::post().to(create));
-}
-
-fn missing() {
-    // ruleid: missing-row-status
-    HttpResponse::NotFound().finish();
-    // ok: missing-row-status
-    HttpResponse::NoContent().finish();
-}
-
 // ruleid: db-span-records-data
 #[tracing::instrument(name = "db.thread.a", fields(db.system.name = "postgresql"))]
 pub async fn records_arguments(pool: &PgPool, user_id: &str) {}
@@ -38,15 +15,6 @@ pub async fn records_the_result(pool: &PgPool) {}
 // ok: db-span-records-data
 #[tracing::instrument(skip_all, name = "db.thread.d", fields(db.system.name = "postgresql"))]
 pub async fn records_nothing(pool: &PgPool, user_id: &str) {}
-
-async fn health(pool: &PgPool) {
-    // ruleid: select-one-decoded-as-i64
-    sqlx::query_scalar::<_, i64>("SELECT 1").fetch_one(pool).await;
-    // ruleid: select-one-decoded-as-i64
-    sqlx::query_as::<_, (i64,)>("SELECT 1").fetch_one(pool).await;
-    // ok: select-one-decoded-as-i64
-    sqlx::query("SELECT 1").fetch_one(pool).await;
-}
 
 fn thread_lists() {
     sqlx::AssertSqlSafe(format!(

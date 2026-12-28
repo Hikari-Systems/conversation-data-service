@@ -187,9 +187,14 @@ of an expression, statement order, and where a value flows.
 
 - The shared rules come from hs-utils' `opengrep/`, at the tag of the version in `Cargo.lock`, so bumping hs-utils can
   bring new ones: read its migration note.
+- `.opengrep/classes`: the hs-utils rule classes this service opts into. Don't copy one of their rules here.
+  - `api`: the API-key scope, `skip_all` on spans, capped limits
+  - `api-scope`: no `/api` prefix inside the `/api` scope
+  - `postgres`: locks, claims, column types, whole-table writes and migration safety
+  - `missing-row-204`: 204 for a missing row
 - `.opengrep/rules/conversation-data-service.yml`: this service's own rules, with `ruleid:` / `ok:` fixtures in the
   `.rs` beside it. They guard thread visibility, the caller-defined `app` / `kind` tags, replay order, the 50 MB body
-  limit, additive JSON (unknown fields ignored, nulls written), the `/api` key scope, 204 for a missing row, database errors
+  limit, additive JSON (unknown fields ignored, nulls written), database errors
   kept out of 500 bodies, and conversation content in logs and spans. `conversation-data-service-migrations.yml` keeps tag values out of migrations.
 - `.opengrep/applied-migrations`: migrations that have run, which the scan skips. Never edit one, not even to add a
   comment: sqlx checks its checksum at startup. Leave a new migration off the list until it has been scanned.

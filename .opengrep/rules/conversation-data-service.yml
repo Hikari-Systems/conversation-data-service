@@ -1,54 +1,6 @@
 # Rules for this service only: who sees which thread, replay order and the caller-defined tags.
 # The general rules come from hs-utils' opengrep/.
 rules:
-  - id: api-routes-outside-key-scope
-    languages: [rust]
-    severity: ERROR
-    paths:
-      exclude: ["*_tests.rs"]
-    message: >-
-      routes::configure must be mounted inside web::scope("/api").wrap(ApiKey(..)), or every /api route answers without a key.
-    patterns:
-      - pattern-either:
-          - pattern: $S.configure(routes::configure)
-          - pattern: $S.configure(crate::routes::configure)
-          - pattern: routes::configure(...)
-      - pattern-not: web::scope("/api").wrap(ApiKey(...)).configure(routes::configure)
-      - pattern-not-inside:
-          pattern-regex: '(?ms)^#\[cfg\((?:all\(|any\()?test\b[^\n]*\]\s*(?:#\[[^\n]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{.*?^\}'
-
-  - id: absolute-api-path-in-routes
-    languages: [rust]
-    severity: ERROR
-    paths:
-      exclude: ["*_tests.rs"]
-    message: >-
-      Paths in routes/ are already under /api, so this serves /api/api/... and callers get 404. Drop the prefix.
-    patterns:
-      - pattern-either:
-          - pattern: $C.route("$PATH", ...)
-          - pattern: web::resource("$PATH")
-      - metavariable-regex:
-          metavariable: $PATH
-          regex: ^/api(/|$)
-      - pattern-not-inside:
-          pattern-regex: '(?ms)^#\[cfg\((?:all\(|any\()?test\b[^\n]*\]\s*(?:#\[[^\n]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{.*?^\}'
-
-  - id: missing-row-status
-    languages: [rust]
-    severity: WARNING
-    paths:
-      exclude: ["*_tests.rs"]
-    message: >-
-      Callers read 204 No Content as "no such thread". A 404 reaches them as a failed call.
-    patterns:
-      - pattern-either:
-          - pattern: HttpResponse::NotFound()
-          - pattern: ErrorNotFound(...)
-          - pattern: actix_web::error::ErrorNotFound(...)
-      - pattern-not-inside:
-          pattern-regex: '(?ms)^#\[cfg\((?:all\(|any\()?test\b[^\n]*\]\s*(?:#\[[^\n]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{.*?^\}'
-
   - id: db-span-records-data
     languages: [rust]
     severity: ERROR
@@ -60,19 +12,6 @@ rules:
       - pattern-either:
           - pattern-regex: '#\[(?:tracing::)?instrument(?:\]|\((?![^\]]*\bskip_all\b)[^\]]*\])'
           - pattern-regex: '#\[(?:tracing::)?instrument\([^\]]*(?:[(,]\s*ret\b|=\s*[%?]\w)[^\]]*\]'
-      - pattern-not-inside:
-          pattern-regex: '(?ms)^#\[cfg\((?:all\(|any\()?test\b[^\n]*\]\s*(?:#\[[^\n]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{.*?^\}'
-
-  - id: select-one-decoded-as-i64
-    languages: [rust]
-    severity: ERROR
-    paths:
-      exclude: ["*_tests.rs"]
-    message: >-
-      SELECT 1 returns INT4, which sqlx refuses to decode as i64, so the health check reports the database down when it is up. Use sqlx::query("SELECT 1").
-    patterns:
-      - pattern-either:
-          - pattern-regex: '<\s*_\s*,\s*\(?\s*(?:Option<\s*)?i(?:64|16|8)\b[^"]{0,20}\(\s*"SELECT 1"'
       - pattern-not-inside:
           pattern-regex: '(?ms)^#\[cfg\((?:all\(|any\()?test\b[^\n]*\]\s*(?:#\[[^\n]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{.*?^\}'
 
