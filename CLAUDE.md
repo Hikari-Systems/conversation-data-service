@@ -14,17 +14,18 @@ Stores and retrieves LLM conversation threads and messages for replay and histor
 
 ```
 src/
-  main.rs            — startup: config load, pool build, migrations, server bind
+  main.rs            — startup: config load, pool build (hs_utils::db::build_pool), migrations, server bind
   config.rs          — AppConfig and sub-structs; serde_json loader + env var override walker
-  db.rs              — PgPool builder (SSL mode, pool sizing)
   models/
+    bad_input.rs     — which database refusals are the caller's fault (400, not 500)
     thread.rs        — Thread struct (FromRow + Serialize), DB query functions
     message.rs       — Message struct (FromRow + Serialize), DB query functions
   routes/
     mod.rs           — registers all routes on ServiceConfig; specific routes before wildcards
     thread.rs        — GET /api/thread/:id, GET /api/thread/byUserId/:id[?app=&kind=], POST /api/thread
     message.rs       — GET /api/message/byThreadId/:id, GET .../senderIdsByThreadId/:id, POST /api/message
-    thread_db_tests.rs — test-only (#![cfg(test)]) route tests against a real Postgres (ignored by default)
+    errors.rs        — db_error: 400 for bad input, else a logged cause and a fixed 500 body
+    thread_db_tests.rs — test-only (#![cfg(test)]) route tests against a real Postgres (skip without TEST_DATABASE_URL)
 static/
   index.html         — root page (embedded via include_str! at compile time)
 migrations/
@@ -57,17 +58,17 @@ Route order matters: `GET /api/thread/byUserId/{userId}` must be registered **be
 Use **runtime queries** (`query_as::<_, Row>(sql).bind(value)`) not compile-time macros (`query_as!`). The macro requires `DATABASE_URL` at compile time, which breaks Docker builds without a live database.
 
 ### JSONB field (`models/message.rs`)
-`tool_calls` is a nullable `JSONB` column stored as `Option<serde_json::Value>` in the struct. The `#[sqlx(json)]` attribute on the field instructs sqlx's `FromRow` derive to decode the raw JSON bytes directly into `serde_json::Value`. For INSERT binds, wrap with `input.tool_calls.as_ref().map(sqlx::types::Json)` to produce `Option<Json<&Value>>`.
+`tool_calls` is a nullable `JSONB` column stored as `Option<serde_json::Value>` in the struct. **Don't put `#[sqlx(json)]` on it:** that decodes a non-nullable `Json<Value>`, which fails on every NULL row; `Option<Value>` decodes JSONB by itself. For INSERT binds, wrap with `input.tool_calls.as_ref().map(sqlx::types::Json)` to produce `Option<Json<&Value>>`.
 
 ### PostgreSQL array query
 The `get_all_by_user_id` query uses:
 ```sql
-WHERE visible_to_user_ids IS NULL OR $1 = ANY(visible_to_user_ids)
+WHERE (visible_to_user_ids IS NULL OR $1 = ANY(visible_to_user_ids))
+  AND ($2::text IS NULL OR app = $2)
+  AND ($3::text IS NULL OR kind = $3)
 ```
 `$1` is bound as a `&str` (Postgres `text`), which is compatible with `varchar(100)[]` in PostgreSQL's implicit cast rules.
-The visibility test is parenthesised and followed by the optional tag filters,
-`AND ($2::text IS NULL OR app = $2) AND ($3::text IS NULL OR kind = $3)`. Keep the
-parentheses: without them the filters would not apply to public (NULL-visibility) rows.
+Keep the parentheses round the visibility test: without them the filters would not apply to public (NULL-visibility) rows.
 
 ### Thread tags: `app` and `kind` (migration `20261112120000_thread_app_kind`)
 `app` says which application wrote a thread, `kind` what sort of conversation it
@@ -79,8 +80,8 @@ read, and usable as exact-match filters on `GET /api/thread/byUserId/{userId}`.
 - **Backwards compatible.** No filter means today's list; a create without them
   stores NULL. Callers can deploy before or after this service.
 - **A filter never matches NULL.** Do not "helpfully" make a filter match NULL.
-- Tests: `routes/thread.rs` has `#[ignore]`d DB tests (`TEST_DATABASE_URL`) that
-  apply the migrations and drive the real routes.
+- Tests: `routes/thread_db_tests.rs` applies the migrations and drives the real routes
+  (needs `TEST_DATABASE_URL`).
 
 ### Static file serving
 `static/index.html` is embedded via `include_str!("../static/index.html")` and served from a handler. Do not use `actix-files` — the relative path `./static` resolves relative to the process CWD, which is unreliable inside Docker.
@@ -130,6 +131,9 @@ cargo test --test architecture   # architecture guards only
 cargo clippy --all-targets --all-features -- -D warnings
 ```
 
+Tests in `routes/thread_db_tests.rs` drive the real routes against Postgres. They skip (and still pass) unless
+`TEST_DATABASE_URL` names a throwaway database, so set it before trusting a green run.
+
 ## Architecture guards
 
 **Archetype: data service.** It owns a Postgres database (schema in
@@ -169,11 +173,34 @@ Dockerfile runs it, so a violation fails the image build. It enforces:
   fields(db.system.name = "postgresql"))]` span; every spawn carries its own `.instrument(..)`/`.in_current_span()`;
   `config.json` declares `otel.serviceName`.
 - **Exception (test-only):** `routes/thread_db_tests.rs` (`#![cfg(test)]`, the
-  ignored route tests against a real Postgres) may use sqlx; the guard checks it
+  route tests against a real Postgres) may use sqlx; the guard checks it
   stays test-only. Keep DB-backed route tests in that file, not in the handlers.
 
 If a change trips a guard, fix the design rather than the test. Loosen a rule only
 as a deliberate, reviewed decision.
+
+## Opengrep rules
+
+`.github/workflows/opengrep.yml` scans pull requests and builds; a finding, warning or error, stops the image being
+tagged. `tests/architecture.rs` covers which module may use what. The Opengrep rules cover what it can't see: the shape
+of an expression, statement order, and where a value flows.
+
+- The shared rules come from hs-utils' `opengrep/`, at the tag of the version in `Cargo.lock`, so bumping hs-utils can
+  bring new ones: read its migration note.
+- `.opengrep/rules/conversation-data-service.yml`: this service's own rules, with `ruleid:` / `ok:` fixtures in the
+  `.rs` beside it. They guard thread visibility, the caller-defined `app` / `kind` tags, replay order, the 50 MB body
+  limit, additive JSON (unknown fields ignored, nulls written), the `/api` key scope, 204 for a missing row, database errors
+  kept out of 500 bodies, and conversation content in logs and spans. `conversation-data-service-migrations.yml` keeps tag values out of migrations.
+- `.opengrep/applied-migrations`: migrations that have run, which the scan skips. Never edit one, not even to add a
+  comment: sqlx checks its checksum at startup. Leave a new migration off the list until it has been scanned.
+
+With a clone of hs-utils-rs at that tag:
+
+```bash
+<hs-utils-rs>/opengrep/run.sh scan
+```
+
+For a false positive, put `// nosemgrep: <rule-id>` on the line or the line above, with the reason.
 
 ---
 
@@ -196,9 +223,8 @@ instance still running the old code (mid rolling deploy) fails every `*` query w
 
 ## Instrumented calls (hs-utils otel)
 
-Traces and metrics come from hs-utils' `otel` module, v0.37.1 and later. This repo is on v0.37.2. All of it is
-inert until `otel.enabled` is set, so it can land before a Collector or Honeycomb key exists. The full reference
-is hs-utils' `CLAUDE.md` (v0.37.0 to v0.37.2).
+Traces and metrics come from hs-utils' `otel` module, v0.37.1 and later, which this repo has adopted. All of it is
+inert until `otel.enabled` is set. The full reference is hs-utils' `CLAUDE.md`.
 
 **Startup.**
 - `let _otel = hs_utils::otel::init(&log_level, &cfg.otel)?;` replaces `logging::init`, with the same level

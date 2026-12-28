@@ -1,0 +1,11 @@
+# Rules for new migrations of this service.
+rules:
+  - id: tag-value-in-migration
+    languages: [regex]
+    severity: ERROR
+    message: >-
+      app and kind values belong to the callers, and a backfill here guesses which application
+      owns a thread. Leave old rows NULL and let the caller tag its own.
+    pattern-regex: (?mi)^(?!\s*--)[^\n]*\b(?:app|kind)\b[^,;\n]*?(?:=|\bDEFAULT\b)\s*'
+    paths:
+      include: ["*.sql"]

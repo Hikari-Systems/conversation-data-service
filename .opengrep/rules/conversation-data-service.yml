@@ -1,0 +1,271 @@
+# Rules for this service only: who sees which thread, replay order and the caller-defined tags.
+# The general rules come from hs-utils' opengrep/.
+rules:
+  - id: api-routes-outside-key-scope
+    languages: [rust]
+    severity: ERROR
+    paths:
+      exclude: ["*_tests.rs"]
+    message: >-
+      routes::configure must be mounted inside web::scope("/api").wrap(ApiKey(..)), or every /api route answers without a key.
+    patterns:
+      - pattern-either:
+          - pattern: $S.configure(routes::configure)
+          - pattern: $S.configure(crate::routes::configure)
+          - pattern: routes::configure(...)
+      - pattern-not: web::scope("/api").wrap(ApiKey(...)).configure(routes::configure)
+      - pattern-not-inside:
+          pattern-regex: '(?ms)^#\[cfg\((?:all\(|any\()?test\b[^\n]*\]\s*(?:#\[[^\n]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{.*?^\}'
+
+  - id: absolute-api-path-in-routes
+    languages: [rust]
+    severity: ERROR
+    paths:
+      exclude: ["*_tests.rs"]
+    message: >-
+      Paths in routes/ are already under /api, so this serves /api/api/... and callers get 404. Drop the prefix.
+    patterns:
+      - pattern-either:
+          - pattern: $C.route("$PATH", ...)
+          - pattern: web::resource("$PATH")
+      - metavariable-regex:
+          metavariable: $PATH
+          regex: ^/api(/|$)
+      - pattern-not-inside:
+          pattern-regex: '(?ms)^#\[cfg\((?:all\(|any\()?test\b[^\n]*\]\s*(?:#\[[^\n]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{.*?^\}'
+
+  - id: missing-row-status
+    languages: [rust]
+    severity: WARNING
+    paths:
+      exclude: ["*_tests.rs"]
+    message: >-
+      Callers read 204 No Content as "no such thread". A 404 reaches them as a failed call.
+    patterns:
+      - pattern-either:
+          - pattern: HttpResponse::NotFound()
+          - pattern: ErrorNotFound(...)
+          - pattern: actix_web::error::ErrorNotFound(...)
+      - pattern-not-inside:
+          pattern-regex: '(?ms)^#\[cfg\((?:all\(|any\()?test\b[^\n]*\]\s*(?:#\[[^\n]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{.*?^\}'
+
+  - id: db-span-records-data
+    languages: [rust]
+    severity: ERROR
+    paths:
+      exclude: ["*_tests.rs"]
+    message: >-
+      Without skip_all, #[instrument] records every argument, and ret or a %/? field records a value. Spans go to a third-party store, so ids and user content would too. Use skip_all with constant fields only.
+    patterns:
+      - pattern-either:
+          - pattern-regex: '#\[(?:tracing::)?instrument(?:\]|\((?![^\]]*\bskip_all\b)[^\]]*\])'
+          - pattern-regex: '#\[(?:tracing::)?instrument\([^\]]*(?:[(,]\s*ret\b|=\s*[%?]\w)[^\]]*\]'
+      - pattern-not-inside:
+          pattern-regex: '(?ms)^#\[cfg\((?:all\(|any\()?test\b[^\n]*\]\s*(?:#\[[^\n]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{.*?^\}'
+
+  - id: select-one-decoded-as-i64
+    languages: [rust]
+    severity: ERROR
+    paths:
+      exclude: ["*_tests.rs"]
+    message: >-
+      SELECT 1 returns INT4, which sqlx refuses to decode as i64, so the health check reports the database down when it is up. Use sqlx::query("SELECT 1").
+    patterns:
+      - pattern-either:
+          - pattern-regex: '<\s*_\s*,\s*\(?\s*(?:Option<\s*)?i(?:64|16|8)\b[^"]{0,20}\(\s*"SELECT 1"'
+      - pattern-not-inside:
+          pattern-regex: '(?ms)^#\[cfg\((?:all\(|any\()?test\b[^\n]*\]\s*(?:#\[[^\n]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{.*?^\}'
+
+  - id: thread-visibility-not-parenthesised
+    languages: [rust]
+    severity: ERROR
+    paths:
+      exclude: ["*_tests.rs"]
+    message: >-
+      AND binds tighter than OR, so without brackets the app and kind filters skip public threads and one application sees another's. Write (visible_to_user_ids IS NULL OR $1 = ANY(visible_to_user_ids)).
+    patterns:
+      - pattern: |
+          "$SQL"
+      - metavariable-regex:
+          metavariable: $SQL
+          regex: '(?is)(?=.*\bFROM\s+thread\b).*(?:(?<!\()\bvisible_to_user_ids\s+IS\s+NULL\s+OR\b|\bOR\s+visible_to_user_ids\s+IS\s+NULL(?!\s*\))).*'
+
+  - id: thread-list-without-visibility
+    languages: [rust]
+    severity: WARNING
+    paths:
+      exclude: ["*_tests.rs"]
+    message: >-
+      Lists threads without checking visible_to_user_ids, so private conversations go to whoever asks. Add the visibility test.
+    patterns:
+      - pattern: |
+          "$SQL"
+      - metavariable-regex:
+          metavariable: $SQL
+          regex: '(?is)\s*SELECT\b.*\bFROM\s+thread\b(?!.*\bvisible_to_user_ids\b)(?!.*\bWHERE\s+id\s*=).*'
+      # Unrouted on purpose; unscoped-list-in-route keeps it that way.
+      - pattern-not-inside:
+          pattern-regex: '(?ms)^pub async fn get_all\(.*?^\}'
+
+  - id: unscoped-list-in-route
+    languages: [rust]
+    severity: ERROR
+    paths:
+      exclude: ["*_tests.rs"]
+    message: >-
+      get_all returns every user's conversations. Use the query scoped to a user or a thread.
+    patterns:
+      - pattern-either:
+          - pattern: thread::get_all(...)
+          - pattern: message::get_all(...)
+      - pattern-not-inside:
+          pattern-regex: '(?ms)^#\[cfg\((?:all\(|any\()?test\b[^\n]*\]\s*(?:#\[[^\n]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{.*?^\}'
+
+  - id: tag-filter-matches-null
+    languages: [rust]
+    severity: ERROR
+    paths:
+      exclude: ["*_tests.rs"]
+    message: >-
+      A thread whose app or kind is NULL may belong to any application, so a filter must not match it. Keep AND ($2::text IS NULL OR app = $2).
+    patterns:
+      - pattern: |
+          "$SQL"
+      - metavariable-regex:
+          metavariable: $SQL
+          regex: '(?is)(?=.*\bthread\b).*(?:\b(?:app|kind)\s+IS\s+(?:NULL\s+OR|NOT\s+DISTINCT\s+FROM)\b|\bOR\s+(?:app|kind)\s+IS\s+NULL\b|\bCOALESCE\(\s*(?:app|kind)\b).*'
+
+  - id: tag-value-interpreted
+    languages: [rust]
+    severity: ERROR
+    paths:
+      exclude: ["*_tests.rs"]
+    message: >-
+      app and kind values belong to the callers. A value named, compared or defaulted here breaks the next application that picks its own. Store and match them as given.
+    patterns:
+      - pattern-either:
+          - pattern-regex: '\b(?:app|kind)\s*(?:=|<>|!=)\s*''[^'']'
+          - pattern-regex: '\.(?:app|kind)(?:\.\w+\(\))*\s*[!=]=\s*(?:Some\()?"'
+          - pattern-regex: '\bmatch\s+&?\w+(?:\.\w+)*\.(?:app|kind)\b(?!\()'
+          - pattern-regex: '\.(?:app|kind)(?:\.\w+\(\))*\.(?:unwrap_or\w*|or|or_else|get_or_insert\w*)\('
+      - pattern-not-inside:
+          pattern-regex: '(?ms)^#\[cfg\((?:all\(|any\()?test\b[^\n]*\]\s*(?:#\[[^\n]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{.*?^\}'
+
+  - id: thread-messages-without-order
+    languages: [rust]
+    severity: ERROR
+    paths:
+      exclude: ["*_tests.rs"]
+    message: >-
+      Replay reads a thread top to bottom, and without ORDER BY created_at ASC Postgres may return a tool result before its call. Add it.
+    patterns:
+      - pattern: |
+          "$SQL"
+      - metavariable-regex:
+          metavariable: $SQL
+          regex: '(?is)\s*SELECT\b(?!.*\bDISTINCT\b)(?!.*\bCOUNT\()(?=.*\bthread_id\s*=).*\bFROM\s+message\b(?!.*\bORDER\s+BY\s+created_at\b(?!\s+DESC)).*'
+
+  - id: dropped-message-column
+    languages: [rust]
+    severity: ERROR
+    paths:
+      exclude: ["*_tests.rs"]
+    message: >-
+      message has no role or tool_call_json column any more (migration 20260215155700), so this query fails when it runs. Use sender_id or tool_calls, or add a migration.
+    patterns:
+      - pattern: |
+          "$SQL"
+      - metavariable-regex:
+          metavariable: $SQL
+          regex: '(?is)\s*(?:(?:SELECT|INSERT|UPDATE|DELETE)\b(?=.*\bmessage\b)|id,(?=.*\bsender_id\b)).*\b(?:role|tool_call_json)\b.*'
+
+  - id: tool-calls-stored-as-json-null
+    languages: [rust]
+    severity: WARNING
+    paths:
+      exclude: ["*_tests.rs"]
+    message: >-
+      Wrapping the Option stores a JSON null instead of SQL NULL when there are no tool calls, so tool_calls IS NULL misses the row. Use .as_ref().map(Json).
+    patterns:
+      - pattern-either:
+          - pattern: sqlx::types::Json($I.tool_calls)
+          - pattern: sqlx::types::Json(&$I.tool_calls)
+          - pattern: sqlx::types::Json($I.tool_calls.clone())
+          - pattern: Json($I.tool_calls)
+          - pattern: Json(&$I.tool_calls)
+          - pattern: Json($I.tool_calls.clone())
+      - pattern-not-inside:
+          pattern-regex: '(?ms)^#\[cfg\((?:all\(|any\()?test\b[^\n]*\]\s*(?:#\[[^\n]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{.*?^\}'
+
+  - id: message-body-limit-too-low
+    languages: [rust]
+    severity: ERROR
+    paths:
+      exclude: ["*_tests.rs"]
+    message: >-
+      Tool results run to tens of megabytes. Without JsonConfig::default().limit(50 * 1024 * 1024) on the App, actix refuses a message over 2 MB with a 413 and it is missing from the replay.
+    patterns:
+      - pattern-either:
+          - pattern-regex: 'JsonConfig::default\(\)(?!\s*\.limit\((?:[5-9]\d|\d{3,}) \* 1024 \* 1024\))'
+          - pattern-regex: 'hs_utils::server::run\((?:(?!\n\}|JsonConfig::default)[\s\S])*\n\}'
+      - pattern-not-inside:
+          pattern-regex: '(?ms)^#\[cfg\((?:all\(|any\()?test\b[^\n]*\]\s*(?:#\[[^\n]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{.*?^\}'
+
+  - id: unknown-fields-refused
+    languages: [rust]
+    severity: ERROR
+    paths:
+      exclude: ["*_tests.rs"]
+    message: >-
+      Callers deploy before or after this service, so one that already sends a newer field or parameter would get a 400. Ignore unknown fields.
+    patterns:
+      - pattern-either:
+          - pattern-regex: '#\[serde\([^\]]*\bdeny_unknown_fields\b[^\]]*\)\]'
+      - pattern-not-inside:
+          pattern-regex: '(?ms)^#\[cfg\((?:all\(|any\()?test\b[^\n]*\]\s*(?:#\[[^\n]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{.*?^\}'
+
+  - id: null-field-left-out
+    languages: [rust]
+    severity: ERROR
+    paths:
+      exclude: ["*_tests.rs"]
+    message: >-
+      Readers tell "not set" (null) from "this service is too old to know" (absent). Always write the key.
+    patterns:
+      - pattern-either:
+          - pattern-regex: '#\[serde\([^\]]*\bskip_serializing_if\b[^\]]*\)\]'
+      - pattern-not-inside:
+          pattern-regex: '(?ms)^#\[cfg\((?:all\(|any\()?test\b[^\n]*\]\s*(?:#\[[^\n]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{.*?^\}'
+
+  - id: conversation-content-in-message
+    languages: [rust]
+    severity: ERROR
+    paths:
+      exclude: ["*_tests.rs"]
+    message: >-
+      Puts what a user or a tool said, or who may see it, in logs or an error sent to the caller. Name the operation, or log a length.
+    patterns:
+      - pattern-either:
+          - pattern-regex: '\b(?:error|warn|info|debug|trace|anyhow|bail)!\([^;]{0,400}?(?:\.|\{|[%?]|,\s*)(?:content|tool_calls|title|visible_to_user_ids|sender_id)\b(?!\.(?:len|is_empty)\(|\s*=)'
+      - pattern-not-inside:
+          pattern-regex: '(?ms)^#\[cfg\((?:all\(|any\()?test\b[^\n]*\]\s*(?:#\[[^\n]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{.*?^\}'
+
+  - id: raw-error-in-500
+    languages: [rust]
+    severity: ERROR
+    paths:
+      exclude: ["*_tests.rs"]
+    message: >-
+      Sends the driver's text, with table, constraint and host names, to the caller, and logs nothing. Use .map_err(db_error).
+    patterns:
+      - pattern-either:
+          - pattern: $R.map_err(ErrorInternalServerError)
+          - pattern: $R.map_err(actix_web::error::ErrorInternalServerError)
+          - patterns:
+              - pattern-either:
+                  - pattern: ErrorInternalServerError($E)
+                  - pattern: actix_web::error::ErrorInternalServerError($E)
+              - pattern-not: ErrorInternalServerError("...")
+              - pattern-not: actix_web::error::ErrorInternalServerError("...")
+      - pattern-not-inside:
+          pattern-regex: '(?ms)^#\[cfg\((?:all\(|any\()?test\b[^\n]*\]\s*(?:#\[[^\n]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod\s+\w+\s*\{.*?^\}'
