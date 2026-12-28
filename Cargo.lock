@@ -941,9 +941,9 @@ dependencies = [
 
 [[package]]
 name = "hs-utils"
-version = "0.49.1"
+version = "0.53.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9532b7945ef5dfc804ccc9be04ed8034b98510527b26970411f8fae2741cc0fb"
+checksum = "24355b45936b97f4df6301fdb7d333c4265a5e085f1ee6247cad748dccc5c440"
 dependencies = [
  "actix-http",
  "actix-service",
@@ -2536,9 +2536,9 @@ checksum = "fd3ca314f692efd6c868f8408f53fe444634a845f96c028b97d35f6a1f79f0ee"
 
 [[package]]
 name = "tokio"
-version = "1.54.1"
+version = "1.54.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b52fd3255258d26fac7264ab5a76b53c13367136dc011d3d6ad4f8ed070396a3"
+checksum = "f7702d3d4e86c25d85d951165f46c3ca888d603a63ed730268bec62f60d67312"
 dependencies = [
  "bytes",
  "libc",
