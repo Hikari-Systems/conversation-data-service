@@ -1,10 +1,10 @@
-//! Route tests against a real Postgres. `#[ignore]`d because `cargo test` has no
-//! database in this estate; run them on demand against a throwaway one:
+//! Route tests against a real Postgres. Without `TEST_DATABASE_URL` they print "skipped" and
+//! pass, because `cargo test` has no database in CI; run them against a throwaway one:
 //!
 //! ```sh
 //! docker run -d --rm --name cds-test -e POSTGRES_PASSWORD=p -p 55432:5432 postgres:18
 //! TEST_DATABASE_URL=postgres://postgres:p@127.0.0.1:55432/postgres \
-//!   cargo test -- --ignored --test-threads=1
+//!   cargo test
 //! ```
 //!
 //! Each run works in its own fresh schema and applies the migrations.
@@ -29,7 +29,10 @@ const BEFORE: &[&str] = &[
 const APP_KIND: &str = include_str!("../../migrations/20261112120000_thread_app_kind.sql");
 
 async fn fresh_pool() -> Option<PgPool> {
-    let url = std::env::var("TEST_DATABASE_URL").ok()?;
+    let Ok(url) = std::env::var("TEST_DATABASE_URL") else {
+        eprintln!("skipped: TEST_DATABASE_URL is not set");
+        return None;
+    };
     let schema = format!("t_{}", uuid::Uuid::new_v4().simple());
     let admin = PgPool::connect(&url).await.expect("connect");
     admin
@@ -56,8 +59,29 @@ async fn fresh_pool() -> Option<PgPool> {
     Some(pool)
 }
 
+/// The real routes on `pool`: the status and the body.
+async fn call(pool: &PgPool, req: test::TestRequest) -> (u16, String) {
+    let app = test::init_service(
+        App::new()
+            .app_data(web::Data::new(AppState { pool: pool.clone() }))
+            .service(web::scope("/api").configure(crate::routes::configure)),
+    )
+    .await;
+    let res = test::call_service(&app, req.to_request()).await;
+    let status = res.status().as_u16();
+    let body = test::read_body(res).await;
+    (status, String::from_utf8(body.to_vec()).unwrap())
+}
+
+async fn post(pool: &PgPool, uri: &str, body: Value) -> (u16, String) {
+    call(pool, test::TestRequest::post().uri(uri).set_json(body)).await
+}
+
+async fn get(pool: &PgPool, uri: &str) -> (u16, String) {
+    call(pool, test::TestRequest::get().uri(uri)).await
+}
+
 #[actix_web::test]
-#[ignore = "needs TEST_DATABASE_URL"]
 async fn by_user_id_filters_by_app_and_kind() {
     let Some(pool) = fresh_pool().await else {
         return;
@@ -149,4 +173,60 @@ async fn by_user_id_filters_by_app_and_kind() {
         (got["app"].as_str(), got["kind"].as_str()),
         (Some("app-a"), Some("kind-x"))
     );
+}
+
+/// Needs no database: a closed pool fails every call.
+#[actix_web::test]
+async fn a_failed_call_answers_500_without_the_drivers_text() {
+    let pool = PgPoolOptions::new()
+        .connect_lazy("postgres://u:p@127.0.0.1:1/none")
+        .unwrap();
+    pool.close().await;
+    assert_eq!(
+        get(
+            &pool,
+            "/api/message/byThreadId/00000000-0000-0000-0000-000000000000"
+        )
+        .await,
+        (500, "internal error".to_string())
+    );
+}
+
+#[actix_web::test]
+async fn what_the_database_refuses_is_a_400() {
+    let Some(pool) = fresh_pool().await else {
+        return;
+    };
+    sqlx::raw_sql(APP_KIND).execute(&pool).await.unwrap();
+    let (status, body) = post(&pool, "/api/thread", json!({"title": "t"})).await;
+    assert_eq!(status, 201, "{body}");
+    let thread: Value = serde_json::from_str(&body).unwrap();
+    let id = &thread["id"];
+
+    let message = |thread: &Value, content: &str, call: &str| {
+        json!({"threadId": thread, "senderId": "s", "content": content,
+               "toolCalls": null, "toolResultCallId": call})
+    };
+    let unknown = json!(uuid::Uuid::new_v4());
+    for (bad, says) in [
+        (message(&unknown, "hi", "c"), "threadId names no thread"),
+        (message(id, "hi", &"c".repeat(37)), "too long"),
+        (message(id, "a\0b", "c"), "NUL"),
+    ] {
+        let (status, body) = post(&pool, "/api/message", bad).await;
+        assert_eq!(status, 400, "{body}");
+        assert!(body.contains(says), "{body}");
+    }
+    let long = json!({"title": "x".repeat(401)});
+    assert_eq!(post(&pool, "/api/thread", long).await.0, 400);
+
+    assert_eq!(
+        post(&pool, "/api/message", message(id, "hi", "c")).await.0,
+        201
+    );
+    let uri = format!("/api/message/byThreadId/{}", id.as_str().unwrap());
+    let (_, body) = get(&pool, &uri).await;
+    let stored: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(stored.as_array().unwrap().len(), 1);
+    assert_eq!(stored[0]["toolCalls"], Value::Null);
 }

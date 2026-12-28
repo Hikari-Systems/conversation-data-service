@@ -2,6 +2,7 @@ use actix_web::{web, HttpResponse};
 use uuid::Uuid;
 
 use crate::models::message::{self, CreateMessage};
+use crate::routes::errors::db_error;
 use crate::AppState;
 
 pub async fn get_messages_by_thread_id(
@@ -10,7 +11,7 @@ pub async fn get_messages_by_thread_id(
 ) -> actix_web::Result<HttpResponse> {
     let msgs = message::get_all_by_thread_id(&state.pool, path.into_inner())
         .await
-        .map_err(actix_web::error::ErrorInternalServerError)?;
+        .map_err(db_error)?;
     Ok(HttpResponse::Ok().json(msgs))
 }
 
@@ -20,7 +21,7 @@ pub async fn get_sender_ids_by_thread_id(
 ) -> actix_web::Result<HttpResponse> {
     let sender_ids = message::get_sender_ids_by_thread_id(&state.pool, path.into_inner())
         .await
-        .map_err(actix_web::error::ErrorInternalServerError)?;
+        .map_err(db_error)?;
     Ok(HttpResponse::Ok().json(sender_ids))
 }
 
@@ -30,6 +31,6 @@ pub async fn create_message(
 ) -> actix_web::Result<HttpResponse> {
     let msg = message::insert(&state.pool, body.into_inner())
         .await
-        .map_err(actix_web::error::ErrorInternalServerError)?;
+        .map_err(db_error)?;
     Ok(HttpResponse::Created().json(msg))
 }

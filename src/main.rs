@@ -59,6 +59,8 @@ async fn main() -> Result<()> {
     sqlx::migrate!("./migrations").run(&pool).await?;
     info!("Migrations applied");
 
+    hs_utils::otel::set_path_redactor(routes::redact_path);
+
     let state = web::Data::new(AppState { pool });
     let port = cfg.server.port;
     let api_key = cfg.server.api_key.clone();
