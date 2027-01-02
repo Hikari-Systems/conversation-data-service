@@ -205,7 +205,7 @@ curl -X POST http://localhost:3001/api/message \
 
 ## Configuration
 
-Config is loaded from `config.json` (or `CONFIG_PATH` env var), then overridden by environment variables using `__` as the path separator with **exact camelCase key names**.
+Config is the image's `config.json`, with `${CONFIG_PATH:-/sandbox}/config.json` merged over it if there is one (it never replaces it), then overridden by environment variables using `__` as the path separator with **exact camelCase key names**.
 
 ### `config.json` reference
 

@@ -1,10 +1,8 @@
 use anyhow::{Context, Result};
-use hs_utils::config::{apply_env_overrides, prepare_config};
 use hs_utils::db::DbConfig;
 use serde::Deserialize;
-use serde_json::Value;
 
-pub use hs_utils::config::{ServerConfig, LogConfig};
+pub use hs_utils::config::{LogConfig, ServerConfig};
 
 #[derive(Debug, Deserialize, Clone)]
 pub struct AppConfig {
@@ -19,20 +17,10 @@ pub struct AppConfig {
     pub otel: hs_utils::otel::OtelConfig,
 }
 
+/// The image's `config.json`, with `${CONFIG_PATH:-/sandbox}/config.json` merged over it when there
+/// is one (it never replaces it), then `__` env vars, then `[SECRET]:` references.
 pub fn load() -> Result<AppConfig> {
-    let path = std::env::var("CONFIG_PATH").unwrap_or_else(|_| "config.json".to_string());
-    let text = std::fs::read_to_string(&path)
-        .with_context(|| format!("Failed to read config file: {}", path))?;
-    let root: Value = serde_json::from_str(&text).context("Failed to parse config.json")?;
-    finish(root)
-}
-
-/// Env overrides first, THEN `[SECRET]:` resolution (`prepare_config`), so a secret supplied as
-/// `server__apiKey=[SECRET]:/run/secrets/…` is resolved on the final value instead of being kept
-/// verbatim (the order `hs_utils::config::load_layered_value` uses).
-fn finish(mut root: Value) -> Result<AppConfig> {
-    apply_env_overrides(&mut root);
-    prepare_config(&mut root);
+    let root = hs_utils::config::load_layered_value()?;
     serde_json::from_value(root).context("Failed to deserialize config")
 }
 
@@ -54,8 +42,7 @@ mod tests {
         std::fs::write(&path, "from-the-secret-file\n").unwrap();
         // The only test that touches the process env, and only this key.
         std::env::set_var("server__apiKey", format!("[SECRET]:{}", path.display()));
-        let root: serde_json::Value = serde_json::from_str(include_str!("../config.json")).unwrap();
-        let cfg = super::finish(root).unwrap();
+        let cfg = super::load().unwrap();
         std::env::remove_var("server__apiKey");
         let _ = std::fs::remove_file(&path);
         assert_eq!(cfg.server.api_key, "from-the-secret-file");

@@ -40,11 +40,12 @@ tests/
 ## Critical implementation decisions
 
 ### Config loading (`config.rs`)
-**Do not use the `config` crate.** It normalises JSON keys to lowercase, which breaks `camelCase` fields like `caCertFile`. The custom loader reads `config.json` with `serde_json::Value`, applies env var overrides by walking the key tree with exact-case segment matching, then deserialises in one pass.
+**Do not use the `config` crate.** It normalises JSON keys to lowercase, which breaks `camelCase` fields like `caCertFile`. `hs_utils::config::load_layered_value` reads and merges the files and applies env var overrides with exact-case segment matching; then it is deserialised in one pass.
 
 Config priority (lowest → highest):
-1. `config.json` in the working directory (or `CONFIG_PATH` env var)
-2. Env vars with `__` separator, exact camelCase path segments (e.g. `db__host=postgres`)
+1. The image's `config.json`, always read
+2. `${CONFIG_PATH:-/sandbox}/config.json` if it exists, deep-merged on top, never instead
+3. Env vars with `__` separator, exact camelCase path segments (e.g. `db__host=postgres`)
 
 ### Route registration (`routes/mod.rs`)
 Routes are registered directly on `web::ServiceConfig`, **never inside `web::scope("")`**. An empty scope matches all paths and swallows 404s.
