@@ -207,6 +207,18 @@ With a clone of hs-utils-rs at that tag:
 
 For a false positive, put `// nosemgrep: <rule-id>` on the line or the line above, with the reason.
 
+## Supply chain and coverage
+
+`.github/workflows/guardrails.yml` also gates the image tag. It fetches every crate in `Cargo.lock` through
+Socket Firewall, and runs the tests with a line-coverage floor
+(`.coverage-floor`). Raise the floor when coverage rises; never lower it to pass.
+
+## Local traces
+
+`docker compose up -d --build` runs the service with a collector and Jaeger (<http://localhost:16686>, query API
+`/api/traces?service=conversation-data-service`). Spans, metrics and logs also go to `dev/out/*.jsonl`. Check a change there.
+If another stack holds the ports: `OTLP_PORT=14318 JAEGER_PORT=46686 docker compose up -d`.
+
 ---
 
 ## Design constraint: no `SELECT *` / `RETURNING *`
